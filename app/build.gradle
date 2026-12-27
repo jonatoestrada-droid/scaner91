@@ -1,0 +1,3 @@
+plugins { id 'com.android.application' }
+android { namespace 'cl.scanner91'; compileSdk 35
+ defaultConfig { applicationId 'cl.scanner91'; minSdk 26; targetSdk 32; versionCode 1; versionName '1.0' } }
