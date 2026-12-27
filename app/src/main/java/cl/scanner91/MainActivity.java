@@ -1,0 +1,27 @@
+package cl.scanner91;
+import android.Manifest;
+import android.app.Activity;
+import android.os.Bundle;
+import android.os.Build;
+import android.bluetooth.*;
+import android.bluetooth.le.*;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.net.wifi.WifiManager;
+import android.view.*;
+import android.widget.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+
+public class MainActivity extends Activity {
+ LinearLayout root; TextView output; BluetoothLeScanner ble; ScanCallback cb; WifiManager.MulticastLock lock;
+ void line(String s){runOnUiThread(()->output.append(s+"\n"));}
+ @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().setStatusBarColor(Color.rgb(7,15,24));root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,28,24,20);root.setBackgroundColor(Color.rgb(7,15,24));setContentView(root);TextView title=new TextView(this);title.setText("◉ SCANNER 91");title.setTextSize(27);title.setTextColor(Color.CYAN);root.addView(title);TextView sub=new TextView(this);sub.setText("Escáner local · dispositivos autorizados");sub.setTextColor(Color.LTGRAY);root.addView(sub);button("BUSCAR BLUETOOTH / BLE",()->scanBle());button("BUSCAR CÁMARAS ONVIF EN MI WI-FI",()->scanOnvif());button("LIMPIAR RESULTADOS",()->output.setText(""));ScrollView scroll=new ScrollView(this);output=new TextView(this);output.setTextColor(Color.WHITE);output.setTextSize(14);output.setPadding(4,20,4,20);output.setText("Listo. Conecta el teléfono al Wi-Fi de tus cámaras.\n\n");scroll.addView(output);root.addView(scroll);request();}
+ void button(String name,Runnable action){Button btn=new Button(this);btn.setText(name);btn.setOnClickListener(v->action.run());root.addView(btn);}
+ void request(){ArrayList<String> a=new ArrayList<>();if(Build.VERSION.SDK_INT>=31){a.add(Manifest.permission.BLUETOOTH_SCAN);a.add(Manifest.permission.BLUETOOTH_CONNECT);}a.add(Manifest.permission.ACCESS_FINE_LOCATION);ArrayList<String> missing=new ArrayList<>();for(String p:a)if(checkSelfPermission(p)!=PackageManager.PERMISSION_GRANTED)missing.add(p);if(!missing.isEmpty())requestPermissions(missing.toArray(new String[0]),8);}
+ void scanBle(){if(Build.VERSION.SDK_INT>=31 && checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN)!=PackageManager.PERMISSION_GRANTED){request();return;}BluetoothManager manager=(BluetoothManager)getSystemService(BLUETOOTH_SERVICE);BluetoothAdapter adapter=manager.getAdapter();if(adapter==null||!adapter.isEnabled()){line("Activa Bluetooth primero.");return;}ble=adapter.getBluetoothLeScanner();if(ble==null){line("Escáner BLE no disponible.");return;}if(cb!=null)ble.stopScan(cb);Set<String> found=new HashSet<>();cb=new ScanCallback(){@Override public void onScanResult(int type,ScanResult result){BluetoothDevice d=result.getDevice();String id=d.getAddress();if(found.add(id)){String name=result.getScanRecord()!=null?result.getScanRecord().getDeviceName():null;line("BLE: "+(name==null?"Sin nombre":name)+" · "+id+" · "+result.getRssi()+" dBm");}}@Override public void onScanFailed(int code){line("Error BLE: "+code);}};line("Buscando anuncios BLE durante 12 segundos...");ble.startScan(cb);new android.os.Handler(getMainLooper()).postDelayed(()->{if(ble!=null&&cb!=null){try{ble.stopScan(cb);}catch(Exception ignored){}line("Búsqueda BLE finalizada.");}},12000);}
+ void scanOnvif(){line("Buscando cámaras ONVIF en la red Wi-Fi local...");new Thread(()->{MulticastSocket socket=null;try{WifiManager wm=(WifiManager)getApplicationContext().getSystemService(WIFI_SERVICE);lock=wm.createMulticastLock("scanner91-onvif");lock.setReferenceCounted(false);lock.acquire();socket=new MulticastSocket();socket.setSoTimeout(1200);String id=UUID.randomUUID().toString();String xml="<?xml version=\"1.0\" encoding=\"UTF-8\"?><e:Envelope xmlns:e=\"http://www.w3.org/2003/05/soap-envelope\" xmlns:w=\"http://schemas.xmlsoap.org/ws/2004/08/addressing\" xmlns:d=\"http://schemas.xmlsoap.org/ws/2005/04/discovery\" xmlns:dn=\"http://www.onvif.org/ver10/network/wsdl\"><e:Header><w:MessageID>uuid:"+id+"</w:MessageID><w:To>urn:schemas-xmlsoap-org:ws:2005:04:discovery</w:To><w:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</w:Action></e:Header><e:Body><d:Probe><d:Types>dn:NetworkVideoTransmitter</d:Types></d:Probe></e:Body></e:Envelope>";byte[] data=xml.getBytes(StandardCharsets.UTF_8);socket.send(new DatagramPacket(data,data.length,InetAddress.getByName("239.255.255.250"),3702));long end=System.currentTimeMillis()+7000;Set<String> seen=new HashSet<>();while(System.currentTimeMillis()<end){byte[] buf=new byte[16000];DatagramPacket pkt=new DatagramPacket(buf,buf.length);try{socket.receive(pkt);String ip=pkt.getAddress().getHostAddress();if(seen.add(ip))line("ONVIF posible: "+ip+" · "+pkt.getLength()+" bytes de respuesta");}catch(SocketTimeoutException ignored){}}if(seen.isEmpty())line("No hubo respuestas ONVIF. Verifica Wi-Fi y ONVIF habilitado.");else line("Detección completada. Para ver video se requiere autenticación y URI RTSP.");}catch(Exception ex){line("Error ONVIF: "+ex.getMessage());}finally{if(socket!=null)socket.close();if(lock!=null&&lock.isHeld())lock.release();}}).start();}
+ @Override protected void onDestroy(){super.onDestroy();if(ble!=null&&cb!=null)try{ble.stopScan(cb);}catch(Exception ignored){}}
+}
